@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<!-- Bellandur by 9 AM — Build v14 (Babylon.js Engine, Reference Daylight Palette, Short Fog, 8-Pass Zero-Phasing Physics, Red-Light Intersections & Full Damage) -->
+<!-- Bellandur by 9 AM — Build v19 (Sunset HDRI, Custom HDR Sun + Volumetric Sunbeams, HDR Bloom, Wet Mirror Road + Sharp Puddles, Clearcoat, Tire Streaks/Mist/Dust, Depth Motion Blur Keeping Vehicles Sharp) -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>Bellandur by 9 AM — Babylon.js 3D FPP Bengaluru Bike Rush (v14)</title>
+  <title>Bellandur by 9 AM — Sunset HDRI, Mirror Puddles, Volumetric Sunbeams & Motion Blur (v19)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
     html, body {
@@ -370,7 +370,7 @@
   <!-- Start Modal -->
   <div id="start-overlay" class="overlay">
     <div class="modal">
-      <div class="badge">Babylon.js 3D • Outer Ring Road • v14</div>
+      <div class="badge">Babylon.js HDR • Sunset Wet ORR • v19</div>
       <h1>Bellandur by 9 AM</h1>
       <p class="sub">It's <b>08:45 AM</b> at Silk Board. Blitz through <b>4.5 km</b> of Bengaluru rush-hour traffic and reach Bellandur Tech Park before <b>09:00 AM</b> without wrecking your bike!</p>
       <div class="info-grid">
@@ -390,7 +390,7 @@
   <!-- Pause Modal -->
   <div id="pause-overlay" class="overlay hidden">
     <div class="modal">
-      <div class="badge">Ride Paused • Babylon.js v14</div>
+      <div class="badge">Ride Paused • Babylon.js HDR v19</div>
       <h1>Catching a Breath?</h1>
       <div class="stats-grid">
         <div class="stat-box"><div class="stat-k">Clock</div><div id="p-clock" class="stat-v">08:45</div></div>
@@ -578,44 +578,366 @@
       engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, 1.75));
 
       const scene = new B.Scene(engine);
-      scene.clearColor = new B.Color4(0.557, 0.792, 0.902, 1.0); // #8ecae6 crisp daylight sky
+      scene.clearColor = new B.Color4(0.18, 0.13, 0.22, 1.0);
       scene.fogMode = B.Scene.FOGMODE_LINEAR;
-      scene.fogColor = new B.Color3(0.608, 0.827, 0.925);        // #9bd3ec
-      scene.fogStart = 30;
-      scene.fogEnd = 122;
+      scene.fogColor = new B.Color3(0.76, 0.42, 0.28); // Warm golden-hour atmospheric haze
+      scene.fogStart = 36;
+      scene.fogEnd = 130;
 
       const camera = new B.FreeCamera('cam', new B.Vector3(0, 1.48, 0), scene);
       camera.setTarget(new B.Vector3(0, 1.44, 30));
       camera.minZ = 0.08;
-      camera.maxZ = 138;
+      camera.maxZ = 142;
       camera.fov = 72 * Math.PI / 180;
 
+      // ---------- 1. Sunset HDRI Environment (Baked Sun Scrubbed -> Swapped for Our Own HDR Sun) ----------
+      (function setupSunsetHDRI() {
+        function makeSunsetFace(mode) {
+          const c = document.createElement('canvas');
+          c.width = 128; c.height = 128;
+          const ctx = c.getContext('2d');
+          if (mode === 'top') {
+            const g = ctx.createRadialGradient(64, 64, 6, 64, 64, 90);
+            g.addColorStop(0.0, '#131a3a');
+            g.addColorStop(0.55, '#2b2452');
+            g.addColorStop(1.0, '#5a325c');
+            ctx.fillStyle = g; ctx.fillRect(0, 0, 128, 128);
+          } else if (mode === 'bot') {
+            ctx.fillStyle = '#1b1418'; ctx.fillRect(0, 0, 128, 128);
+          } else {
+            // Smooth sunset dome without any baked sun disk (we inject our own directional sun + HDR disc)
+            const g = ctx.createLinearGradient(0, 0, 0, 128);
+            g.addColorStop(0.00, '#171e42');
+            g.addColorStop(0.24, '#442b5c');
+            g.addColorStop(0.41, '#a94854');
+            g.addColorStop(0.49, '#e6783c');
+            g.addColorStop(0.53, '#f5aa52');
+            g.addColorStop(0.57, '#4c2c2e');
+            g.addColorStop(1.00, '#191318');
+            ctx.fillStyle = g; ctx.fillRect(0, 0, 128, 128);
+          }
+          return c.toDataURL('image/png');
+        }
+        const side = makeSunsetFace('side');
+        const envCube = B.CubeTexture.CreateFromImages([side, makeSunsetFace('top'), side, side, makeSunsetFace('bot'), side], scene);
+        scene.environmentTexture = envCube;
+        scene.environmentIntensity = 1.05;
+      })();
+
+      // Sunset Sky Dome (visible background + reflected in puddles)
+      const skyDome = B.MeshBuilder.CreateSphere('skyDome', { diameter: 268, segments: 20, sideOrientation: B.Mesh.BACKSIDE }, scene);
+      const skyDT = new B.DynamicTexture('sky_dt', { width: 256, height: 256 }, scene, true);
+      (function paintSunsetSky() {
+        const ctx = skyDT.getContext();
+        const g = ctx.createLinearGradient(0, 0, 0, 256);
+        g.addColorStop(0.00, '#0f1636');
+        g.addColorStop(0.22, '#2a2250');
+        g.addColorStop(0.37, '#753358');
+        g.addColorStop(0.45, '#d65c3a');
+        g.addColorStop(0.495, '#ff9c47');
+        g.addColorStop(0.525, '#ffd07a');
+        g.addColorStop(0.56, '#5c3130');
+        g.addColorStop(1.00, '#141016');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, 256, 256);
+        skyDT.update();
+      })();
+      const skyMat = new B.StandardMaterial('skyM', scene);
+      skyMat.emissiveTexture = skyDT;
+      skyMat.disableLighting = true;
+      skyMat.fogEnabled = false;
+      skyDome.material = skyMat;
+      skyDome.infiniteDistance = true;
+      skyDome.isPickable = false;
+
+      // ---------- 2. Our Own HDR Sun (Brighter Than White) + Dual 2048px Near/Wide Sun Shadow Maps ----------
+      // Low golden-hour sun ahead-right (+X, +Y, +Z) so rays slice through buildings & palms!
+      const sunDir = new B.Vector3(-0.22, -0.24, -0.945).normalize();
+      const sunWorldPos = sunDir.scale(-126);
+
+      const sunDisc = B.MeshBuilder.CreateDisc('hdrSun', { radius: 8.6, tessellation: 32 }, scene);
+      sunDisc.position.copyFrom(sunWorldPos);
+      sunDisc.billboardMode = B.Mesh.BILLBOARDMODE_ALL;
+      const sunDiscMat = new B.StandardMaterial('hdrSunM', scene);
+      sunDiscMat.disableLighting = true;
+      sunDiscMat.fogEnabled = false;
+      // Brighter than white (> 1.0 HDR) so bloom halos ONLY the sun & brightest emissives!
+      sunDiscMat.emissiveColor = new B.Color3(6.4, 3.0, 1.05);
+      sunDisc.material = sunDiscMat;
+      sunDisc.infiniteDistance = true;
+
       const hemi = new B.HemisphericLight('hemi', new B.Vector3(0, 1, 0), scene);
-      hemi.diffuse = B.Color3.FromHexString('#f0f9ff');
-      hemi.groundColor = B.Color3.FromHexString('#3a4a58');
-      hemi.intensity = 0.92;
+      hemi.diffuse = B.Color3.FromHexString('#ffd0a6');
+      hemi.groundColor = B.Color3.FromHexString('#3b2832');
+      hemi.intensity = 0.55;
 
-      const sun = new B.DirectionalLight('sun', new B.Vector3(-0.45, -0.85, -0.35), scene);
-      sun.diffuse = B.Color3.FromHexString('#fff5db');
-      sun.intensity = 0.95;
+      const sunNear = new B.DirectionalLight('sunNear', sunDir, scene);
+      sunNear.diffuse = B.Color3.FromHexString('#ff9c4a');
+      sunNear.specular = B.Color3.FromHexString('#ffd89c');
+      sunNear.intensity = 1.25;
+      sunNear.position = new B.Vector3(12, 16, 46);
+      sunNear.autoUpdateExtends = false;
+      sunNear.shadowOrthoScale = 0;
+      sunNear.orthoLeft = -16;
+      sunNear.orthoRight = 16;
+      sunNear.orthoTop = 26;
+      sunNear.orthoBottom = -20;
+      sunNear.shadowMinZ = 1;
+      sunNear.shadowMaxZ = 85;
 
-      // ---------- Material & DynamicTexture Helpers ----------
-      function makeStdMat(name, hex, specHex = '#222222', specPow = 48, alpha = 1, backFace = true) {
-        const m = new B.StandardMaterial(name, scene);
-        m.diffuseColor = B.Color3.FromHexString(hex);
-        m.specularColor = B.Color3.FromHexString(specHex);
-        m.specularPower = specPow;
+      const sunWide = new B.DirectionalLight('sunWide', sunDir, scene);
+      sunWide.diffuse = B.Color3.FromHexString('#ff9442');
+      sunWide.specular = B.Color3.FromHexString('#ffcc80');
+      sunWide.intensity = 1.05;
+      sunWide.position = new B.Vector3(24, 32, 118);
+      sunWide.autoUpdateExtends = false;
+      sunWide.shadowOrthoScale = 0;
+      sunWide.orthoLeft = -58;
+      sunWide.orthoRight = 58;
+      sunWide.orthoTop = 78;
+      sunWide.orthoBottom = -72;
+      sunWide.shadowMinZ = 2;
+      sunWide.shadowMaxZ = 195;
+
+      // Two warm road-warming PointLights that leapfrog along streetlights to bathe the wet asphalt
+      const roadWarmLight1 = new B.PointLight('rwL1', new B.Vector3(-7.5, 5.2, 18), scene);
+      roadWarmLight1.diffuse = B.Color3.FromHexString('#ff8a30');
+      roadWarmLight1.specular = B.Color3.FromHexString('#ffaa55');
+      roadWarmLight1.intensity = 22;
+      roadWarmLight1.range = 28;
+
+      const roadWarmLight2 = new B.PointLight('rwL2', new B.Vector3(7.5, 5.2, 42), scene);
+      roadWarmLight2.diffuse = B.Color3.FromHexString('#ff7838');
+      roadWarmLight2.specular = B.Color3.FromHexString('#ff9e55');
+      roadWarmLight2.intensity = 22;
+      roadWarmLight2.range = 28;
+
+      const sgNear = new B.ShadowGenerator(2048, sunNear);
+      sgNear.usePercentageCloserFiltering = true;
+      sgNear.filteringQuality = B.ShadowGenerator.QUALITY_MEDIUM;
+      sgNear.bias = 0.00045;
+      sgNear.normalBias = 0.018;
+      sgNear.transparencyShadow = true;
+      sgNear.darkness = 0.28;
+
+      const sgWide = new B.ShadowGenerator(2048, sunWide);
+      sgWide.usePercentageCloserFiltering = true;
+      sgWide.filteringQuality = B.ShadowGenerator.QUALITY_LOW;
+      sgWide.bias = 0.0009;
+      sgWide.normalBias = 0.032;
+      sgWide.transparencyShadow = true;
+      sgWide.darkness = 0.36;
+
+      // ---------- 3. Dual Mirror Textures (Sharp Puddles + Blurry Damp Asphalt) & Sharp Vehicle Mask RTT ----------
+      const mirrorSharp = new B.MirrorTexture('mirrorSharp', 512, scene, false);
+      mirrorSharp.mirrorPlane = new B.Plane(0, -1, 0, 0);
+      mirrorSharp.level = 0.92;
+      mirrorSharp.renderList.push(skyDome, sunDisc);
+
+      const mirrorBlurry = new B.MirrorTexture('mirrorBlurry', 256, scene, false);
+      mirrorBlurry.mirrorPlane = new B.Plane(0, -1, 0, 0);
+      mirrorBlurry.adaptiveBlurKernel = 24;
+      mirrorBlurry.level = 0.52;
+      mirrorBlurry.renderList.push(skyDome, sunDisc);
+
+      // Half-res Vehicle & Cockpit Mask RTT so depth-based motion blur keeps vehicles razor-sharp!
+      const vehicleMaskRTT = new B.RenderTargetTexture('vehMaskRTT', { width: 384, height: 384 }, scene, false, true);
+      vehicleMaskRTT.clearColor = new B.Color4(0, 0, 0, 1);
+      scene.customRenderTargets.push(vehicleMaskRTT);
+      const maskWhiteMat = new B.StandardMaterial('maskW', scene);
+      maskWhiteMat.disableLighting = true;
+      maskWhiteMat.fogEnabled = false;
+      maskWhiteMat.emissiveColor = new B.Color3(1, 1, 1);
+      maskWhiteMat.backFaceCulling = false;
+
+      function registerVehicleSharpMask(root) {
+        if (!root) return;
+        const meshes = root.getChildMeshes ? root.getChildMeshes(false) : [root];
+        for (let i = 0; i < meshes.length; i++) {
+          const m = meshes[i];
+          if (!m || m.name.startsWith('sh') || m.name.startsWith('tg')) continue;
+          vehicleMaskRTT.renderList.push(m);
+          vehicleMaskRTT.setMaterialForRendering(m, maskWhiteMat);
+        }
+      }
+
+      function registerShadowCaster(root, castNear = true, castWide = true, reflectInRoad = true) {
+        if (!root) return;
+        const meshes = root.getChildMeshes ? root.getChildMeshes(false) : [root];
+        for (let i = 0; i < meshes.length; i++) {
+          const m = meshes[i];
+          if (!m || m.name.startsWith('sh') || m.name.startsWith('tg') || m.name.startsWith('lpP') || m.name === 'cr' || m.name === 'zb' || m.name === 'sl') continue;
+          if (castNear) sgNear.addShadowCaster(m, false);
+          if (castWide) sgWide.addShadowCaster(m, false);
+          if (reflectInRoad) {
+            mirrorSharp.renderList.push(m);
+            mirrorBlurry.renderList.push(m);
+          }
+          m.receiveShadows = true;
+        }
+      }
+
+      function disposeShadowNode(root) {
+        if (!root) return;
+        const meshes = root.getChildMeshes ? root.getChildMeshes(false) : [root];
+        for (let i = 0; i < meshes.length; i++) {
+          const m = meshes[i];
+          sgNear.removeShadowCaster(m, false);
+          sgWide.removeShadowCaster(m, false);
+          const idxS = mirrorSharp.renderList.indexOf(m);
+          if (idxS !== -1) mirrorSharp.renderList.splice(idxS, 1);
+          const idxB = mirrorBlurry.renderList.indexOf(m);
+          if (idxB !== -1) mirrorBlurry.renderList.splice(idxB, 1);
+          const idxM = vehicleMaskRTT.renderList.indexOf(m);
+          if (idxM !== -1) vehicleMaskRTT.renderList.splice(idxM, 1);
+        }
+        root.dispose();
+      }
+
+      // ---------- PBR Material & DynamicTexture Helpers (Full PBRMaterial with Mirror-Sharp Clearcoat!) ----------
+      function makePBRMat(name, hex, metallic = 0.0, roughness = 0.5, alpha = 1, backFace = true, normalTex = null, clearcoat = false) {
+        const m = new B.PBRMaterial(name, scene);
+        m.albedoColor = B.Color3.FromHexString(hex).toLinearSpace();
+        m.metallic = metallic;
+        m.roughness = roughness;
         m.backFaceCulling = backFace;
-        if (alpha < 1) m.alpha = alpha;
+        if (normalTex) m.bumpTexture = normalTex;
+        if (clearcoat) {
+          m.clearCoat.isEnabled = true;
+          m.clearCoat.intensity = 1.0;
+          m.clearCoat.roughness = 0.03;
+          m.clearCoat.indexOfRefraction = 1.55;
+        }
+        if (alpha < 1) {
+          m.alpha = alpha;
+          m.transparencyMode = B.PBRMaterial.PBRMATERIAL_ALPHABLEND;
+        }
         return m;
       }
-      function makeEmissiveMat(name, hex, alpha = 1) {
+
+      // Seamless Procedural Tangent-Space Normal Map Generator (zero external assets)
+      function makeNormalMap(name, size, heightFn, strength = 2.2, uScale = 1, vScale = 1, level = 0.85) {
+        const h = new Float32Array(size * size);
+        for (let y = 0; y < size; y++) {
+          for (let x = 0; x < size; x++) {
+            h[y * size + x] = heightFn(x, y, size);
+          }
+        }
+        const dt = new B.DynamicTexture(name + '_nrm', { width: size, height: size }, scene, true);
+        const ctx = dt.getContext();
+        const img = ctx.createImageData(size, size);
+        const data = img.data;
+        const mask = size - 1;
+        for (let y = 0; y < size; y++) {
+          const ym = (y - 1) & mask, yp = (y + 1) & mask;
+          for (let x = 0; x < size; x++) {
+            const xm = (x - 1) & mask, xp = (x + 1) & mask;
+            const dx = (h[y * size + xp] - h[y * size + xm]) * strength;
+            const dy = (h[yp * size + x] - h[ym * size + x]) * strength;
+            let nx = -dx, ny = -dy, nz = 1.0;
+            const invLen = 1.0 / Math.sqrt(nx * nx + ny * ny + nz * nz);
+            nx *= invLen; ny *= invLen; nz *= invLen;
+            const idx = (y * size + x) * 4;
+            data[idx]     = Math.round((nx * 0.5 + 0.5) * 255);
+            data[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+            data[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+            data[idx + 3] = 255;
+          }
+        }
+        ctx.putImageData(img, 0, 0);
+        dt.update(false);
+        dt.wrapU = B.Texture.WRAP_ADDRESSMODE;
+        dt.wrapV = B.Texture.WRAP_ADDRESSMODE;
+        dt.uScale = uScale;
+        dt.vScale = vScale;
+        dt.level = level;
+        return dt;
+      }
+
+      // Deterministic tileable hash for crisp noise patterns
+      function tileHash(x, y, seed) {
+        const s = Math.sin(x * 127.1 + y * 311.7 + seed * 74.7) * 43758.5453123;
+        return s - Math.floor(s);
+      }
+
+      // 5 Procedural Normal Maps: Road, Sand, Plaster, Bark, Clothes
+      const NRM = {
+        road: makeNormalMap('roadN', 128, (x, y, sz) => {
+          const u = (x / sz) * Math.PI * 2, v = (y / sz) * Math.PI * 2;
+          const pebble = tileHash(x, y, 1) * 0.55 + tileHash(x >> 1, y >> 1, 2) * 0.35;
+          const micro = Math.sin(u * 6 + Math.sin(v * 2) * 0.5) * 0.08;
+          return pebble + micro;
+        }, 2.4, 2, ROAD_REPEAT_Y, 0.85),
+
+        crossRoad: makeNormalMap('crossRoadN', 128, (x, y, sz) => {
+          return tileHash(x, y, 3) * 0.55 + tileHash(x >> 1, y >> 1, 4) * 0.35;
+        }, 2.2, 8, 2, 0.80),
+
+        sand: makeNormalMap('sandN', 128, (x, y, sz) => {
+          const u = (x / sz) * Math.PI * 2, v = (y / sz) * Math.PI * 2;
+          const ripple = Math.sin(v * 5 + Math.sin(u * 2) * 0.9) * 0.42 + Math.sin(v * 10 - u) * 0.14;
+          const grain = tileHash(x, y, 11) * 0.32;
+          return ripple + grain;
+        }, 2.1, 2, ROAD_REPEAT_Y, 0.90),
+
+        plaster: makeNormalMap('plasterN', 128, (x, y, sz) => {
+          const u = (x / sz) * Math.PI * 2, v = (y / sz) * Math.PI * 2;
+          const stucco = tileHash(x >> 1, y >> 1, 21) * 0.42 + tileHash(x >> 2, y >> 2, 22) * 0.32;
+          const trowel = Math.sin(u * 3 + Math.cos(v * 3) * 0.7) * 0.18;
+          const seam = (y % 32 === 0) ? -0.18 : 0;
+          return stucco + trowel + seam;
+        }, 1.8, 3, 4, 0.75),
+
+        bark: makeNormalMap('barkN', 128, (x, y, sz) => {
+          const u = (x / sz) * Math.PI * 2, v = (y / sz) * Math.PI * 2;
+          const ridges = Math.sin(u * 10 + Math.sin(v * 2) * 1.1) * 0.48 + Math.sin(u * 20 - Math.cos(v * 3)) * 0.22;
+          const rough = tileHash(x, y >> 1, 31) * 0.28;
+          return ridges + rough;
+        }, 3.4, 2, 2, 1.0),
+
+        cloth: makeNormalMap('clothN', 64, (x, y, sz) => {
+          const warp = Math.sin((x / sz) * Math.PI * 2 * 16);
+          const weft = Math.sin((y / sz) * Math.PI * 2 * 16);
+          const weave = ((x + y) & 1) ? (warp * 0.55 + weft * 0.25) : (weft * 0.55 + warp * 0.25);
+          return weave * 0.5 + tileHash(x, y, 41) * 0.12;
+        }, 1.9, 6, 6, 0.80)
+      };
+      function makeEmissiveMat(name, hex, alpha = 1, hdrIntensity = 1.0) {
         const m = new B.StandardMaterial(name, scene);
         m.disableLighting = true;
-        m.emissiveColor = B.Color3.FromHexString(hex);
+        m.emissiveColor = B.Color3.FromHexString(hex).scale(hdrIntensity);
         m.backFaceCulling = false;
         if (alpha < 1) m.alpha = alpha;
         return m;
+      }
+
+      // Warm additive road-bounce glow textures (under streetlights & behind tail lights)
+      function makeWarmGlowMat(name, innerRgba, midRgba) {
+        const dt = new B.DynamicTexture(name + '_dt', { width: 64, height: 64 }, scene, true);
+        const ctx = dt.getContext();
+        const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+        g.addColorStop(0.0, innerRgba);
+        g.addColorStop(0.45, midRgba);
+        g.addColorStop(1.0, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 64);
+        dt.hasAlpha = true; dt.update();
+        const m = new B.StandardMaterial(name, scene);
+        m.emissiveTexture = dt;
+        m.opacityTexture = dt;
+        m.disableLighting = true;
+        m.alphaMode = B.Engine.ALPHA_ADD;
+        m.depthWrite = false;
+        m.zOffset = -4;
+        return m;
+      }
+      const tailWarmMat = makeWarmGlowMat('tgM', 'rgba(255,48,28,0.52)', 'rgba(255,28,12,0.18)');
+      const lampPoolMat = makeWarmGlowMat('lpPM', 'rgba(255,172,72,0.44)', 'rgba(255,126,38,0.14)');
+
+      function addTailWarmGlow(parent, w, zRear) {
+        const g = B.MeshBuilder.CreateGround('tg_glow', { width: w, height: 2.8 }, scene);
+        g.material = tailWarmMat;
+        g.position.set(0, 0.026, zRear - 1.35);
+        g.parent = parent;
+        return g;
       }
       function makeSignMat(name, text, bg, fg, w = 512, h = 128, font = 'bold 40px sans-serif', sub = '', border = true) {
         const dt = new B.DynamicTexture(name + '_dt', { width: w, height: h }, scene, true);
@@ -634,27 +956,56 @@
         return m;
       }
 
-      // Soft contact shadow material
+      // Grounded Contact Shadow Materials (Soft Chassis AO + Tight Dark Wheel/Base Contact)
       const shadowMat = (() => {
-        const dt = new B.DynamicTexture('shad_dt', { width: 64, height: 64 }, scene, true);
+        const dt = new B.DynamicTexture('shad_dt', { width: 128, height: 128 }, scene, true);
         const ctx = dt.getContext();
-        const g = ctx.createRadialGradient(32, 32, 6, 32, 32, 30);
-        g.addColorStop(0, 'rgba(0,0,0,0.62)');
-        g.addColorStop(0.65, 'rgba(0,0,0,0.28)');
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 64);
+        const g = ctx.createRadialGradient(64, 64, 14, 64, 64, 60);
+        g.addColorStop(0.0, 'rgba(4, 8, 16, 0.76)');
+        g.addColorStop(0.55, 'rgba(4, 8, 16, 0.42)');
+        g.addColorStop(0.85, 'rgba(4, 8, 16, 0.12)');
+        g.addColorStop(1.0, 'rgba(4, 8, 16, 0.0)');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, 128, 128);
         dt.hasAlpha = true; dt.update();
         const m = new B.StandardMaterial('shad_m', scene);
         m.diffuseTexture = dt;
         m.useAlphaFromDiffuseTexture = true;
         m.disableLighting = true;
+        m.depthWrite = false;
+        m.zOffset = -2;
         return m;
       })();
 
-      function addShadow(parent, w, l) {
-        const s = B.MeshBuilder.CreateGround('sh', { width: w, height: l }, scene);
+      const contactTightMat = (() => {
+        const dt = new B.DynamicTexture('cshad_dt', { width: 64, height: 64 }, scene, true);
+        const ctx = dt.getContext();
+        const g = ctx.createRadialGradient(32, 32, 5, 32, 32, 29);
+        g.addColorStop(0.0, 'rgba(2, 5, 12, 0.88)');
+        g.addColorStop(0.52, 'rgba(2, 5, 12, 0.48)');
+        g.addColorStop(1.0, 'rgba(2, 5, 12, 0.0)');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 64);
+        dt.hasAlpha = true; dt.update();
+        const m = new B.StandardMaterial('cshad_m', scene);
+        m.diffuseTexture = dt;
+        m.useAlphaFromDiffuseTexture = true;
+        m.disableLighting = true;
+        m.depthWrite = false;
+        m.zOffset = -3;
+        return m;
+      })();
+
+      function addShadow(parent, w, l, x = 0, z = 0) {
+        const s = B.MeshBuilder.CreateGround('sh_ao', { width: w, height: l }, scene);
         s.material = shadowMat;
-        s.position.y = 0.025;
+        s.position.set(x, 0.018, z);
+        s.parent = parent;
+        return s;
+      }
+
+      function addContactPatch(parent, w, l, x = 0, z = 0, y = 0.022) {
+        const s = B.MeshBuilder.CreateGround('sh_ct', { width: w, height: l }, scene);
+        s.material = contactTightMat;
+        s.position.set(x, y, z);
         s.parent = parent;
         return s;
       }
@@ -691,35 +1042,50 @@
         return m;
       }
 
-      // Shared Materials Palette
+      // Shared PBR Materials Palette (Metals: roughness 0.16–0.34 | Tires, Rubber & Cloth: roughness 0.92)
       const MAT = {
-        tire: makeStdMat('tire', '#111827', '#111111', 16),
-        rim: makeStdMat('rim', '#d1d5db', '#999999', 80),
-        spoke: makeStdMat('spoke', '#334155', '#444444', 40),
-        glass: makeStdMat('glass', '#0f172a', '#94a3b8', 110, 1, false),
-        glassTint: makeStdMat('glassT', '#1e293b', '#94a3b8', 95, 0.78, false),
-        chrome: makeStdMat('chrome', '#e2e8f0', '#ffffff', 120),
-        darkMetal: makeStdMat('darkM', '#1e293b', '#444444', 45),
-        blackRubber: makeStdMat('rub', '#18181b', '#111111', 16),
-        autoGreen: makeStdMat('autoG', '#16a34a', '#333333', 55),
-        autoYellow: makeStdMat('autoY', '#facc15', '#333333', 65),
-        autoSeat: makeStdMat('autoS', '#5c2408', '#111111', 16),
-        skin: makeStdMat('skin', '#c2783a', '#111111', 16),
-        headlight: makeEmissiveMat('hl', '#fffbeb'),
-        tailRed: makeEmissiveMat('tr', '#ff2626'),
-        bmtcBlue: makeStdMat('bmtcB', '#1d4ed8', '#445577', 60),
-        bmtcWhite: makeStdMat('bmtcW', '#f8fafc', '#222222', 32),
-        cabWhite: makeStdMat('cabW', '#f8fafc', '#555555', 75),
-        cabSilver: makeStdMat('cabS', '#dbe3ee', '#666666', 80),
-        scooterBody: makeStdMat('scoot', '#334155', '#444444', 65),
-        swiggy: makeStdMat('swiggy', '#f97316', '#333333', 40),
-        zomato: makeStdMat('zomato', '#e11d48', '#333333', 40),
-        tankerCab: makeStdMat('tCab', '#ea580c', '#333333', 55),
-        tankerBlue: makeStdMat('tBlu', '#0284c7', '#557799', 75),
-        coneOrange: makeStdMat('coneO', '#f97316', '#222222', 20),
+        // Tires, Rubber & Cloth (roughness = 0.92)
+        tire: makePBRMat('tire', '#141923', 0.0, 0.92),
+        blackRubber: makePBRMat('rub', '#1c1d22', 0.0, 0.92),
+        autoSeat: makePBRMat('autoS', '#5c2408', 0.0, 0.92, 1, true, NRM.cloth),
+        clothBlue: makePBRMat('clBlu', '#1d4ed8', 0.0, 0.92, 1, true, NRM.cloth),
+        clothWhite: makePBRMat('clWht', '#f1f5f9', 0.0, 0.92, 1, true, NRM.cloth),
+        clothSwiggy: makePBRMat('clSwg', '#f97316', 0.0, 0.92, 1, true, NRM.cloth),
+        clothZomato: makePBRMat('clZmt', '#e11d48', 0.0, 0.92, 1, true, NRM.cloth),
+
+        // Bare & Painted Metals (roughness = 0.16 to 0.34) + Mirror-Sharp Clearcoat on Car Paint & Helmets
+        chrome: makePBRMat('chrome', '#e2e8f0', 0.96, 0.16),
+        rim: makePBRMat('rim', '#d1d5db', 0.90, 0.20),
+        spoke: makePBRMat('spoke', '#334155', 0.85, 0.28),
+        darkMetal: makePBRMat('darkM', '#233044', 0.82, 0.34),
+        helmetPaint: makePBRMat('hlmCC', '#182234', 0.45, 0.18, 1, true, null, true),
+        cabSilver: makePBRMat('cabS', '#dbe3ee', 0.72, 0.20, 1, true, null, true),
+        cabWhite: makePBRMat('cabW', '#f8fafc', 0.32, 0.22, 1, true, null, true),
+        tankerBlue: makePBRMat('tBlu', '#0284c7', 0.62, 0.22, 1, true, null, true),
+        scooterBody: makePBRMat('scoot', '#334155', 0.52, 0.24, 1, true, null, true),
+        bmtcBlue: makePBRMat('bmtcB', '#1d4ed8', 0.42, 0.26, 1, true, null, true),
+        bmtcWhite: makePBRMat('bmtcW', '#f8fafc', 0.25, 0.28, 1, true, null, true),
+        autoYellow: makePBRMat('autoY', '#facc15', 0.36, 0.24, 1, true, null, true),
+        autoGreen: makePBRMat('autoG', '#16a34a', 0.36, 0.26, 1, true, null, true),
+        tankerCab: makePBRMat('tCab', '#ea580c', 0.40, 0.30, 1, true, null, true),
+        swiggy: makePBRMat('swiggy', '#f97316', 0.30, 0.30, 1, true, null, true),
+        zomato: makePBRMat('zomato', '#e11d48', 0.30, 0.30, 1, true, null, true),
+
+        // Glass, Skin & Accessories
+        glass: makePBRMat('glass', '#0f172a', 0.12, 0.08, 1, false),
+        glassTint: makePBRMat('glassT', '#1e293b', 0.12, 0.10, 0.78, false),
+        skin: makePBRMat('skin', '#c2783a', 0.0, 0.78),
+        coneOrange: makePBRMat('coneO', '#f97316', 0.0, 0.58),
+        charmGreen: makePBRMat('charm', '#84cc16', 0.0, 0.68),
+
+        // HDR Emissive Lights (>1.0 so ONLY brightest parts bloom!), FX & Signs
+        headlight: makeEmissiveMat('hl', '#fff4d6', 1, 2.8),
+        tailRed: makeEmissiveMat('tr', '#ff2218', 1, 2.6),
+        streakWater: makeEmissiveMat('strW', '#ffd9b0', 0.72, 1.35),
+        mistMat: makeEmissiveMat('mstM', '#d9b59a', 0.24, 0.95),
+        dustMat: makeEmissiveMat('dstM', '#ffd27d', 0.68, 1.65),
         coneStripe: makeEmissiveMat('coneS', '#f8fafc'),
         vestLime: makeEmissiveMat('vest', '#a3e635'),
-        charmGreen: makeStdMat('charm', '#84cc16', '#222222', 20),
         smoke: makeEmissiveMat('smoke', '#94a3b8', 0.45),
         waterDrop: makeEmissiveMat('water', '#7dd3fc', 0.78),
         sparkGold: makeEmissiveMat('spG', '#fef08a'),
@@ -737,10 +1103,11 @@
         zomatoBox: makeSignMat('zmBox', 'ZOMATO', '#e11d48', '#ffffff', 256, 192, 'bold 52px sans-serif', 'DELIVERY', true),
         btpBar: makeSignMat('btpB', 'BTP TRAFFIC POLICE', '#facc15', '#111827', 256, 96, 'bold 21px sans-serif', 'STOP • CHECKING'),
         btpSide: makeSignMat('btpS', 'BENGALURU POLICE', '#1d4ed8', '#ffffff', 384, 72, 'bold 30px sans-serif', 'DIAL 112 • BTP', false),
-        suvPalette: ['#dc2626', '#0d9488', '#2563eb', '#d97706', '#6d28d9', '#1e293b'].map((c, idx) => makeStdMat('suv' + idx, c, '#444444', 80))
+        suvPalette: ['#dc2626', '#0d9488', '#2563eb', '#d97706', '#6d28d9', '#1e293b'].map((c, idx) => makePBRMat('suv' + idx, c, 0.58, 0.20, 1, true, null, true))
       };
 
       function makeWheel(parent, r, w, x, y, z) {
+        addContactPatch(parent, w * 2.1, r * 2.5, x, z, 0.022);
         const wg = new B.TransformNode('w', scene);
         wg.position.set(x, y, z);
         wg.parent = parent;
@@ -778,16 +1145,85 @@
         dt.vScale = ROAD_REPEAT_Y;
         return dt;
       })();
-      const roadMat = new B.StandardMaterial('roadM', scene);
-      roadMat.diffuseTexture = roadTex;
-      roadMat.specularColor = new B.Color3(0.08, 0.08, 0.08);
+      // Blurry Damp Asphalt Base (reflects street, lamps, neon & tail lights softly)
+      const roadMat = new B.PBRMaterial('roadM', scene);
+      roadMat.albedoTexture = roadTex;
+      roadMat.bumpTexture = NRM.road;
+      roadMat.metallic = 0.08;
+      roadMat.roughness = 0.36;
+      roadMat.reflectionTexture = mirrorBlurry;
       const roadMesh = B.MeshBuilder.CreateGround('road', { width: ROAD_WIDTH, height: ROAD_LEN }, scene);
       roadMesh.material = roadMat;
       roadMesh.position.set(0, 0, 130);
+      roadMesh.receiveShadows = true;
+
+      // Sharp Mirror Puddles Overlay (organic puddles along wheel ruts & shoulders with razor-sharp reflections!)
+      const puddleMaskTex = (() => {
+        const dt = new B.DynamicTexture('puddleM_dt', { width: 512, height: 512 }, scene, true);
+        const ctx = dt.getContext();
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, 512, 512);
+        const spots = [
+          [78, 92, 34, 88], [198, 224, 30, 76], [318, 128, 36, 94], [434, 368, 32, 84],
+          [116, 405, 42, 72], [254, 62, 26, 68], [380, 290, 38, 96], [62, 275, 28, 70],
+          [248, 390, 32, 82], [448, 118, 28, 66]
+        ];
+        spots.forEach(([cx, cy, rx, ry]) => {
+          [0, -512, 512].forEach(dy => {
+            ctx.save();
+            ctx.translate(cx, cy + dy);
+            ctx.scale(1, ry / rx);
+            const g = ctx.createRadialGradient(0, 0, rx * 0.25, 0, 0, rx);
+            g.addColorStop(0.0, 'rgba(255,255,255,0.96)');
+            g.addColorStop(0.68, 'rgba(255,255,255,0.82)');
+            g.addColorStop(1.0, 'rgba(0,0,0,0)');
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(0, 0, rx, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          });
+        });
+        dt.update();
+        dt.wrapU = B.Texture.WRAP_ADDRESSMODE;
+        dt.wrapV = B.Texture.WRAP_ADDRESSMODE;
+        dt.vScale = ROAD_REPEAT_Y;
+        dt.getAlphaFromRGB = true;
+        return dt;
+      })();
+
+      const puddleMat = new B.StandardMaterial('puddleMat', scene);
+      puddleMat.diffuseColor = new B.Color3(0.03, 0.035, 0.045);
+      puddleMat.specularColor = new B.Color3(0.95, 0.80, 0.65);
+      puddleMat.specularPower = 180;
+      puddleMat.reflectionTexture = mirrorSharp;
+      puddleMat.opacityTexture = puddleMaskTex;
+      puddleMat.reflectionFresnelParameters = new B.FresnelParameters();
+      puddleMat.reflectionFresnelParameters.bias = 0.42;
+      puddleMat.reflectionFresnelParameters.power = 2.0;
+      puddleMat.reflectionFresnelParameters.leftColor = B.Color3.White();
+      puddleMat.reflectionFresnelParameters.rightColor = new B.Color3(0.38, 0.38, 0.42);
+      puddleMat.depthWrite = false;
+      puddleMat.zOffset = -1;
+
+      const puddleMesh = B.MeshBuilder.CreateGround('puddles', { width: ROAD_WIDTH - 0.5, height: ROAD_LEN }, scene);
+      puddleMesh.material = puddleMat;
+      puddleMesh.position.set(0, 0.008, 130);
+      puddleMesh.receiveShadows = true;
 
       const groundMesh = B.MeshBuilder.CreateGround('gnd', { width: 240, height: ROAD_LEN }, scene);
-      groundMesh.material = makeStdMat('gndM', '#355e3b', '#000000', 8);
+      groundMesh.material = makePBRMat('gndM', '#355e3b', 0.0, 0.92, 1, true, NRM.sand);
       groundMesh.position.set(0, -0.05, 130);
+      groundMesh.receiveShadows = true;
+
+      // Dusty Bengaluru sandy roadside shoulders with sand normal map
+      const sandMat = makePBRMat('sandM', '#c4a678', 0.0, 0.92, 1, true, NRM.sand);
+      [-ROAD_WIDTH / 2 - 3.6, ROAD_WIDTH / 2 + 3.6].forEach((sx, si) => {
+        const sMesh = B.MeshBuilder.CreateGround('sand_' + si, { width: 6.2, height: ROAD_LEN }, scene);
+        sMesh.material = sandMat;
+        sMesh.position.set(sx, -0.015, 130);
+        sMesh.receiveShadows = true;
+      });
 
       const curbTex = (() => {
         const dt = new B.DynamicTexture('curb_dt', { width: 64, height: 128 }, scene, true);
@@ -800,24 +1236,223 @@
         dt.vScale = 55;
         return dt;
       })();
-      const curbMat = new B.StandardMaterial('curbM', scene);
-      curbMat.diffuseTexture = curbTex;
-      curbMat.specularColor = new B.Color3(0.05, 0.05, 0.05);
+      const curbMat = new B.PBRMetallicRoughnessMaterial('curbM', scene);
+      curbMat.baseTexture = curbTex;
+      curbMat.metallic = 0.0;
+      curbMat.roughness = 0.85;
       [-ROAD_WIDTH / 2 - 0.35, ROAD_WIDTH / 2 + 0.35].forEach(x => {
         const c = B.MeshBuilder.CreateBox('curb', { width: 0.7, height: 0.3, depth: ROAD_LEN }, scene);
         c.material = curbMat;
         c.position.set(x, 0.15, 130);
+        c.receiveShadows = true;
       });
 
-      const bldgMats = ['#64748b', '#52657a', '#475569', '#5c6f82'].map((c, i) => makeStdMat('bm' + i, c, '#111111', 16));
-      const roofMat = makeStdMat('roofM', '#334155', '#111111', 16);
-      const glassBandMat = makeEmissiveMat('gbM', '#93c5fd', 0.22);
-      const metroMat = makeStdMat('metM', '#94a3b8', '#111111', 16);
-      const metroAccMat = makeStdMat('metA', '#7e22ce', '#222222', 20);
-      const trunkMat = makeStdMat('trkM', '#5c4033', '#000000', 8);
-      const leafMat = makeStdMat('lfM', '#228b3b', '#111111', 12);
-      const poleMat = makeStdMat('plM', '#475569', '#333333', 32);
-      const lampMat = makeEmissiveMat('lpM', '#fef3c7');
+      const bldgMats = ['#64748b', '#52657a', '#475569', '#5c6f82'].map((c, i) => makePBRMat('bm' + i, c, 0.05, 0.82, 1, true, NRM.plaster));
+      const roofMat = makePBRMat('roofM', '#334155', 0.05, 0.86, 1, true, NRM.plaster);
+      // Warm HDR Lit Office Windows Grid (glowing amber/gold windows on IT Park towers)
+      const glassBandMat = (() => {
+        const dt = new B.DynamicTexture('win_dt', { width: 128, height: 128 }, scene, true);
+        const ctx = dt.getContext();
+        ctx.fillStyle = '#0e1424';
+        ctx.fillRect(0, 0, 128, 128);
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            const lit = ((r * 7 + c * 13) % 5) !== 0;
+            if (lit) {
+              const warm = ((r + c) % 3 === 0) ? '#ffd285' : (((r + c) % 3 === 1) ? '#ffab52' : '#ffe8b8');
+              ctx.fillStyle = warm;
+            } else {
+              ctx.fillStyle = '#182238';
+            }
+            ctx.fillRect(c * 16 + 2, r * 16 + 3, 12, 10);
+          }
+        }
+        dt.update();
+        const m = new B.StandardMaterial('gbM', scene);
+        m.emissiveTexture = dt;
+        m.emissiveColor = new B.Color3(1.55, 1.25, 0.88);
+        m.disableLighting = true;
+        return m;
+      })();
+
+      // Vibrant HDR Neon Signs for Bengaluru ORR Buildings
+      const neonSignMats = [
+        ['KAAPI 24×7', '#ff2e88', '#ffd6ea'],
+        ['TECH PARK', '#00d9ff', '#d6faff'],
+        ['ORR PLAZA', '#ff981a', '#fff0cc'],
+        ['BELLANDUR', '#39ff7a', '#d8ffe4']
+      ].map(([txt, bg, fg], idx) => {
+        const m = makeSignMat('neon_' + idx, txt, '#120916', fg, 256, 72, 'bold 34px sans-serif', '', true);
+        m.emissiveColor = B.Color3.FromHexString(bg).scale(2.15);
+        return m;
+      });
+
+      const metroMat = makePBRMat('metM', '#94a3b8', 0.0, 0.88, 1, true, NRM.plaster);
+      const metroAccMat = makePBRMat('metA', '#7e22ce', 0.08, 0.72, 1, true, NRM.plaster);
+      const trunkMat = makePBRMat('trkM', '#6b4c35', 0.0, 0.92, 1, true, NRM.bark);
+      const coconutMat = makePBRMat('cocoM', '#4a3520', 0.0, 0.88, 1, true, NRM.bark);
+      const poleMat = makePBRMat('plM', '#475569', 0.80, 0.34);
+      const lampMat = makeEmissiveMat('lpM', '#ffbb55', 1, 2.75);
+
+      // ---------- Cutout Palm Fronds with Dedicated Alpha Map + MSAA Alpha-to-Coverage ----------
+      const palmTextures = (function createPalmLeafTextures() {
+        const W = 256, H = 512;
+        const albedoDT = new B.DynamicTexture('palmAlb_dt', { width: W, height: H }, scene, true);
+        const alphaDT  = new B.DynamicTexture('palmAlp_dt', { width: W, height: H }, scene, true);
+        const aCtx = albedoDT.getContext();
+        const mCtx = alphaDT.getContext();
+
+        // Fill albedo with leaf-green bleed so mipmap filtering never causes dark edge halos
+        aCtx.fillStyle = '#1f6e30';
+        aCtx.fillRect(0, 0, W, H);
+
+        // Alpha map starts pure black (transparent cutout)
+        mCtx.fillStyle = '#000000';
+        mCtx.fillRect(0, 0, W, H);
+
+        function drawFrondShape(ctx, isAlpha) {
+          ctx.save();
+          // Smooth anti-aliased edge fringe on alpha map for hardware Alpha-to-Coverage
+          if (isAlpha) {
+            ctx.shadowColor = '#ffffff';
+            ctx.shadowBlur = 1.4;
+          }
+
+          // Central rachis (stem) tapering from base (y=H) to tip (y=18)
+          ctx.beginPath();
+          ctx.moveTo(W * 0.5 - 5.5, H);
+          ctx.lineTo(W * 0.5 + 5.5, H);
+          ctx.lineTo(W * 0.5 + 1.4, 22);
+          ctx.lineTo(W * 0.5 - 1.4, 22);
+          ctx.closePath();
+          ctx.fillStyle = isAlpha ? '#ffffff' : '#65a332';
+          ctx.fill();
+
+          // 19 pairs of pointed, gracefully curved palm leaflets (pinnae)
+          const pairs = 19;
+          for (let i = 0; i < pairs; i++) {
+            const t = i / (pairs - 1); // 0 = near base, 1 = near tip
+            const baseY = H * 0.90 - t * (H * 0.82);
+            const env = Math.sin(Math.pow(t, 0.72) * Math.PI * 0.94 + 0.14);
+            const len = (W * 0.46) * (0.28 + 0.72 * env);
+            const width = 7.8 * (1.05 - t * 0.42);
+            const sweepUp = 26 + t * 28;
+
+            [-1, 1].forEach(side => {
+              const x0 = W * 0.5 + side * 2.5;
+              const y0 = baseY;
+              const tipX = x0 + side * len;
+              const tipY = y0 - sweepUp + (1 - t) * 8;
+              const cp1X = x0 + side * len * 0.42;
+              const cp1Y = y0 - sweepUp * 0.78;
+              const cp2X = x0 + side * len * 0.48;
+              const cp2Y = y0 - sweepUp * 0.30 + width;
+
+              ctx.beginPath();
+              ctx.moveTo(x0, y0 - width * 0.45);
+              ctx.quadraticCurveTo(cp1X, cp1Y - width * 0.55, tipX, tipY);
+              ctx.quadraticCurveTo(cp2X, cp2Y, x0, y0 + width * 0.52);
+              ctx.closePath();
+
+              if (isAlpha) {
+                ctx.fillStyle = '#ffffff';
+              } else {
+                const grad = ctx.createLinearGradient(x0, y0, tipX, tipY);
+                grad.addColorStop(0.0, '#1a682c');
+                grad.addColorStop(0.55, '#2b963d');
+                grad.addColorStop(1.0, '#6bbf3b');
+                ctx.fillStyle = grad;
+              }
+              ctx.fill();
+
+              if (!isAlpha) {
+                // Crisp sunlit center vein on each leaflet
+                ctx.beginPath();
+                ctx.moveTo(x0, y0);
+                ctx.quadraticCurveTo((cp1X + cp2X) * 0.5, (cp1Y + cp2Y) * 0.5 - 2, tipX, tipY);
+                ctx.strokeStyle = 'rgba(185, 238, 120, 0.35)';
+                ctx.lineWidth = 1.0;
+                ctx.stroke();
+              }
+            });
+          }
+
+          // Terminal tip leaflet
+          ctx.beginPath();
+          ctx.moveTo(W * 0.5 - 4, 34);
+          ctx.lineTo(W * 0.5, 4);
+          ctx.lineTo(W * 0.5 + 4, 34);
+          ctx.closePath();
+          ctx.fillStyle = isAlpha ? '#ffffff' : '#5bb63a';
+          ctx.fill();
+          ctx.restore();
+        }
+
+        drawFrondShape(aCtx, false);
+        drawFrondShape(mCtx, true);
+        albedoDT.update(true);
+        alphaDT.update(true);
+        alphaDT.getAlphaFromRGB = true;
+        return { albedo: albedoDT, alpha: alphaDT };
+      })();
+
+      const _gl = engine._gl;
+      const HAS_A2C = !!(_gl && _gl.SAMPLE_ALPHA_TO_COVERAGE);
+
+      const palmLeafMat = new B.PBRMaterial('palmLeafM', scene);
+      palmLeafMat.albedoTexture = palmTextures.albedo;
+      palmLeafMat.opacityTexture = palmTextures.alpha;
+      palmLeafMat.transparencyMode = B.PBRMaterial.PBRMATERIAL_ALPHATEST;
+      // Preserve soft anti-aliased alpha ramp [0.16..1.0] for MSAA Alpha-to-Coverage smoothing!
+      palmLeafMat.alphaCutOff = HAS_A2C ? 0.16 : 0.45;
+      palmLeafMat.metallic = 0.0;
+      palmLeafMat.roughness = 0.68;
+      palmLeafMat.backFaceCulling = false;
+      palmLeafMat.twoSidedLighting = true;
+
+      // Build 1 merged instanced palm crown prototype (9 arched V-creased fronds = 1 draw call for all trees!)
+      const palmCrownProto = (function buildPalmCrownProto() {
+        const fronds = [];
+        const tiers = [
+          { count: 5, pitch: 0.24, len: 3.15, width: 1.42, droop: 1.45, yOff: 0.0, phase: 0.0 },
+          { count: 4, pitch: 0.68, len: 2.55, width: 1.18, droop: 0.95, yOff: 0.22, phase: 0.42 }
+        ];
+        tiers.forEach(tier => {
+          for (let k = 0; k < tier.count; k++) {
+            const yaw = tier.phase + (k / tier.count) * Math.PI * 2;
+            const paths = [[], [], []];
+            const segs = 7;
+            for (let s = 0; s <= segs; s++) {
+              const t = s / segs;
+              const z = t * tier.len;
+              const y = Math.sin(t * Math.PI * 0.72) * 0.58 - (t * t) * tier.droop + t * Math.sin(tier.pitch) * 1.15;
+              const hw = tier.width * 0.5;
+              const vFold = 0.12 * Math.sin(t * Math.PI);
+              paths[0].push(new B.Vector3(-hw, y - vFold, z));
+              paths[1].push(new B.Vector3(0, y + 0.04, z));
+              paths[2].push(new B.Vector3(hw, y - vFold, z));
+            }
+            const rib = B.MeshBuilder.CreateRibbon('frond', {
+              pathArray: paths,
+              sideOrientation: B.Mesh.DOUBLESIDE,
+              updatable: false
+            }, scene);
+            rib.rotation.y = yaw;
+            rib.position.y = tier.yOff;
+            rib.bakeCurrentTransformIntoVertices();
+            fronds.push(rib);
+          }
+        });
+        const merged = B.Mesh.MergeMeshes(fronds, true, true, undefined, false, false);
+        merged.name = 'palmCrownProto';
+        merged.material = palmLeafMat;
+        if (HAS_A2C) {
+          merged.onBeforeRenderObservable.add(() => { _gl.enable(_gl.SAMPLE_ALPHA_TO_COVERAGE); });
+          merged.onAfterRenderObservable.add(() => { _gl.disable(_gl.SAMPLE_ALPHA_TO_COVERAGE); });
+        }
+        merged.setEnabled(false);
+        return merged;
+      })();
 
       const scenery = [];
       function createSceneryChunk(zPos, idx) {
@@ -831,27 +1466,59 @@
           addBox(g, w * 0.55, 1.4, d * 0.55, bx, h + 0.7, 0, roofMat);
           addBox(g, w + 0.12, h * 0.45, d + 0.12, bx, h * 0.58, 0, glassBandMat);
 
-          // Faceted low-poly tree matching reference screenshot
+          // Grounded contact shadow under building base
+          addShadow(g, w + 1.8, d + 1.8, bx, 0);
+
+          // Curved Bengaluru Palm Tree with Bark Normal Map + Alpha-Cut A2C Palm Fronds
           const tx = side * (ROAD_WIDTH / 2 + 2.5);
-          addCyl(g, 0.36, 0.50, 2.5, 6, tx, 1.25, -4.5, trunkMat);
-          const crown = B.MeshBuilder.CreatePolyhedron('tr', { type: 2, size: 1.48 }, scene);
-          crown.material = leafMat;
-          crown.position.set(tx, 3.3, -4.5);
+          const lean = -side * 0.10;
+          addContactPatch(g, 1.55, 1.55, tx, -4.5, 0.01);
+          addCyl(g, 0.36, 0.46, 1.75, 7, tx, 0.86, -4.5, trunkMat, 0, 0, lean * 0.5);
+          addCyl(g, 0.28, 0.36, 1.85, 7, tx - lean * 0.32, 2.58, -4.5, trunkMat, 0, 0, lean);
+          addCyl(g, 0.22, 0.28, 1.75, 7, tx - lean * 1.05, 4.25, -4.5, trunkMat, 0, 0, lean * 1.4);
+          // Coconut cluster under crown
+          for (let ci = 0; ci < 3; ci++) {
+            const ang = ci * 2.1;
+            const coco = B.MeshBuilder.CreateSphere('cc', { diameter: 0.28, segments: 6 }, scene);
+            coco.material = coconutMat;
+            coco.position.set(tx - lean * 1.55 + Math.cos(ang) * 0.18, 4.92, -4.5 + Math.sin(ang) * 0.18);
+            coco.parent = g;
+          }
+          const crown = palmCrownProto.createInstance('palm_' + idx + '_' + side);
+          crown.position.set(tx - lean * 1.60, 5.05, -4.5);
+          crown.rotation.y = (idx * 1.37) + (side > 0 ? 0.8 : 0);
           crown.parent = g;
 
-          // Streetlight
+          // Glowing HDR Neon Signboard on Roadside Building Facade
+          if ((idx + (side > 0 ? 1 : 0)) % 2 === 0) {
+            const neonX = bx - side * (w * 0.5 + 0.14);
+            addPlane(g, 4.4, 1.15, neonX, 5.2, 0.5, neonSignMats[(idx + (side > 0 ? 2 : 0)) % neonSignMats.length], 0, side > 0 ? Math.PI / 2 : -Math.PI / 2);
+          }
+
+          // Streetlight + Glowing HDR Bulb + Warm Road Light Pool + base contact shadow
+          addContactPatch(g, 0.9, 0.9, side * (ROAD_WIDTH / 2 + 0.9), 3.5, 0.01);
           addCyl(g, 0.16, 0.22, 6.4, 6, side * (ROAD_WIDTH / 2 + 0.9), 3.2, 3.5, poleMat);
           addBox(g, 1.8, 0.1, 0.1, side * (ROAD_WIDTH / 2 + 0.0), 6.3, 3.5, poleMat);
-          addBox(g, 0.45, 0.08, 0.18, side * (ROAD_WIDTH / 2 - 0.72), 6.23, 3.5, lampMat);
+          addBox(g, 0.52, 0.11, 0.22, side * (ROAD_WIDTH / 2 - 0.72), 6.23, 3.5, lampMat);
+          const bulb = B.MeshBuilder.CreateSphere('bulb', { diameter: 0.26, segments: 6 }, scene);
+          bulb.material = lampMat;
+          bulb.position.set(side * (ROAD_WIDTH / 2 - 0.72), 6.13, 3.5);
+          bulb.parent = g;
+          const pool = B.MeshBuilder.CreateGround('lpPool', { width: 7.4, height: 7.4 }, scene);
+          pool.material = lampPoolMat;
+          pool.position.set(side * (ROAD_WIDTH / 2 - 1.7), 0.025, 3.5);
+          pool.parent = g;
         });
 
-        // ORR Namma Metro pier & viaduct beam on right side
+        // ORR Namma Metro pier & viaduct beam on right side + pier contact shadow
+        addContactPatch(g, 2.8, 2.8, ROAD_WIDTH / 2 + 4.5, 0, 0.01);
         addBox(g, 1.45, 8.2, 1.45, ROAD_WIDTH / 2 + 4.5, 4.1, 0, metroMat);
         addBox(g, 1.52, 0.55, 1.52, ROAD_WIDTH / 2 + 4.5, 6.8, 0, metroAccMat);
         addBox(g, 4.6, 1.1, 1.9, ROAD_WIDTH / 2 + 4.5, 8.4, 0, metroMat);
         addBox(g, 3.4, 1.25, 18.2, ROAD_WIDTH / 2 + 4.5, 9.55, 0, metroMat);
 
         g.position.z = zPos;
+        registerShadowCaster(g, true, true);
         scenery.push(g);
       }
       for (let i = 0; i < 14; i++) createSceneryChunk(-12 + i * 18, i);
@@ -861,24 +1528,45 @@
         const g = new B.TransformNode('gan', scene);
         const pm = isFinish ? MAT.autoYellow : poleMat;
         [-ROAD_WIDTH / 2 - 0.5, ROAD_WIDTH / 2 + 0.5].forEach(x => {
+          addContactPatch(g, 1.3, 1.3, x, 0, 0.015);
           addCyl(g, 0.48, 0.56, 7.2, 8, x, 3.6, 0, pm);
         });
         const signMat = makeSignMat('g_' + Math.random(), label, bg, '#ffffff', 512, 128, 'bold 38px sans-serif', sub);
         addBox(g, ROAD_WIDTH + 1.2, 1.9, 0.3, 0, 6.4, 0, signMat);
         g.position.z = zPos;
+        registerShadowCaster(g, true, true);
         gantries.push(g);
         return g;
       }
 
-      // ---------- Pooled FX: Exhaust, Water Spray, Impact Sparks & Triple Sonic Horn ----------
+      // ---------- Pooled FX: Tire Water Streaks (Gravity), Road Mist, Sunlit Dust & Impact Sparks ----------
       const particles = [];
-      function spawnParticle(x, y, z, vx, vy, vz, mat, scale = 1, life = 0.55) {
-        if (particles.length >= 65) return;
-        const m = B.MeshBuilder.CreateSphere('pt', { diameter: 0.32, segments: 5 }, scene);
+      function spawnParticle(x, y, z, vx, vy, vz, mat, scale = 1, life = 0.55, kind = 'puff', gravity = 0) {
+        if (particles.length >= 115) return;
+        let m;
+        if (kind === 'streak') {
+          m = B.MeshBuilder.CreateBox('ptS', { width: 0.045, height: 0.045, depth: 0.62 }, scene);
+        } else {
+          m = B.MeshBuilder.CreateSphere('pt', { diameter: 0.32, segments: 5 }, scene);
+        }
         m.material = mat;
         m.position.set(x, y, z);
         m.scaling.setAll(scale);
-        particles.push({ mesh: m, vx, vy, vz, life, maxLife: life, baseScale: scale });
+        particles.push({ mesh: m, vx, vy, vz, life, maxLife: life, baseScale: scale, kind, gravity });
+      }
+
+      // Floating Sunlit Dust Motes drifting through the golden-hour air
+      const dustMotes = [];
+      for (let di = 0; di < 36; di++) {
+        const dm = B.MeshBuilder.CreateSphere('dm', { diameter: 0.075, segments: 4 }, scene);
+        dm.material = MAT.dustMat;
+        dm.position.set((Math.random() - 0.5) * 16, 0.7 + Math.random() * 4.8, 3 + Math.random() * 58);
+        dustMotes.push({
+          mesh: dm,
+          driftX: (Math.random() - 0.5) * 0.45,
+          driftY: (Math.random() - 0.5) * 0.25,
+          phase: Math.random() * Math.PI * 2
+        });
       }
       function spawnImpactSparks(x, y, z, isShield = false) {
         for (let i = 0; i < 14; i++) {
@@ -917,7 +1605,7 @@
       const cockpit = new B.TransformNode('cockpit', scene);
       cockpit.parent = camera;
 
-      const tankMat = makeStdMat('tankM', '#ef4444', '#666666', 90);
+      const tankMat = makePBRMat('tankM', '#ef4444', 0.62, 0.18, 1, true, null, true);
       const tank = B.MeshBuilder.CreateSphere('tank', { diameter: 0.64, segments: 16 }, scene);
       tank.material = tankMat;
       tank.scaling.set(1.18, 0.72, 1.50);
@@ -926,14 +1614,14 @@
 
       addBox(cockpit, 0.08, 0.02, 0.55, 0, -0.355, 0.58, MAT.cabWhite);
       addCyl(cockpit, 0.124, 0.124, 0.024, 14, 0, -0.348, 0.52, MAT.chrome);
-      addBox(cockpit, 0.48, 0.26, 0.028, 0, -0.17, 0.95, makeStdMat('vis', '#0f172a', '#94a3b8', 120, 0.45), 0.38);
+      addBox(cockpit, 0.48, 0.26, 0.028, 0, -0.17, 0.95, makePBRMat('vis', '#0f172a', 0.12, 0.08, 0.45), 0.38);
 
       const handleGroup = new B.TransformNode('handle', scene);
       handleGroup.position.set(0, -0.38, 0.72);
       handleGroup.parent = cockpit;
 
       addBox(handleGroup, 0.26, 0.04, 0.08, 0, -0.02, 0.02, MAT.darkMetal);
-      const forkCapMat = makeStdMat('fcM', '#f59e0b', '#ffffff', 90);
+      const forkCapMat = makePBRMat('fcM', '#f59e0b', 0.92, 0.18);
       [-0.10, 0.10].forEach(fx => addCyl(handleGroup, 0.056, 0.056, 0.05, 10, fx, 0.005, 0.02, forkCapMat));
       addCyl(handleGroup, 0.044, 0.044, 0.88, 12, 0, 0, 0, MAT.chrome, 0, 0, Math.PI / 2);
 
@@ -994,10 +1682,10 @@
         dashDT.update();
       }
 
-      const gloveMat = makeStdMat('glv', '#111827', '#222222', 24);
-      const knuckleMat = makeStdMat('knk', '#ef4444', '#555555', 60);
-      const jacketMat = makeStdMat('jkt', '#1e3a8a', '#222222', 24);
-      const cuffMat = makeStdMat('cuf', '#334155', '#222222', 32);
+      const gloveMat = makePBRMat('glv', '#161b26', 0.0, 0.92, 1, true, NRM.cloth);
+      const knuckleMat = makePBRMat('knk', '#ef4444', 0.72, 0.28);
+      const jacketMat = makePBRMat('jkt', '#1e3a8a', 0.0, 0.92, 1, true, NRM.cloth);
+      const cuffMat = makePBRMat('cuf', '#334155', 0.0, 0.92, 1, true, NRM.cloth);
 
       function buildRiderArm(isRight) {
         const g = new B.TransformNode('arm', scene);
@@ -1029,6 +1717,7 @@
         }
       }
       updateCockpitForViewport();
+      registerVehicleSharpMask(cockpit);
 
       // ---------- Detailed Vehicle Builders (+Z = FRONT, -Z = REAR facing player!) ----------
       function buildAutoRickshaw() {
@@ -1041,7 +1730,7 @@
         addBox(g, 1.20, 0.46, 0.14, 0, 1.24, -0.84, MAT.autoSeat);
         const dh = B.MeshBuilder.CreateSphere('dh', { diameter: 0.30, segments: 8 }, scene);
         dh.material = MAT.skin; dh.position.set(0, 1.46, 0.35); dh.parent = g;
-        addCyl(g, 0.32, 0.36, 0.40, 8, 0, 1.20, 0.35, MAT.bmtcBlue);
+        addCyl(g, 0.32, 0.36, 0.40, 8, 0, 1.20, 0.35, MAT.clothBlue);
         // 4 canopy pillars
         [[-0.66, 0.78], [0.66, 0.78], [-0.66, -0.96], [0.66, -0.96]].forEach(([px, pz]) => {
           addCyl(g, 0.064, 0.064, 0.72, 6, px, 1.38, pz, MAT.blackRubber);
@@ -1067,6 +1756,7 @@
         addBox(g, 0.18, 0.10, 0.07, 0.56, 0.69, -1.21, blinkRMat);
         const charm = addCyl(g, 0.13, 0.02, 0.24, 6, 0.38, 0.26, -1.30, MAT.charmGreen);
 
+        addTailWarmGlow(g, 2.2, -1.25);
         const wF = makeWheel(g, 0.28, 0.16, 0, 0.28, 0.95);
         const wRL = makeWheel(g, 0.28, 0.18, -0.68, 0.28, -0.70);
         const wRR = makeWheel(g, 0.28, 0.18, 0.68, 0.28, -0.70);
@@ -1092,6 +1782,7 @@
         [-0.86, 0.86].forEach(lx => addBox(g, 0.36, 0.18, 0.08, lx, 0.88, 3.93, MAT.headlight));
         [-0.95, 0.95].forEach(lx => addBox(g, 0.32, 0.22, 0.08, lx, 0.92, -3.94, MAT.tailRed));
         addCyl(g, 0.12, 0.12, 0.4, 6, -0.95, 0.42, -4.02, MAT.chrome, Math.PI / 2);
+        addTailWarmGlow(g, 3.2, -4.0);
 
         const wheels = [];
         [2.35, -1.80, -2.75].forEach(z => {
@@ -1123,6 +1814,7 @@
         const hazardMat = makeEmissiveMat('haz_' + Math.random(), '#78350f');
         addBox(g, 0.14, 0.10, 0.08, -0.42, 0.80, -2.11, hazardMat);
         addBox(g, 0.14, 0.10, 0.08, 0.42, 0.80, -2.11, hazardMat);
+        addTailWarmGlow(g, 2.4, -2.12);
 
         const wheels = [];
         [1.24, -1.24].forEach(z => {
@@ -1135,7 +1827,7 @@
         const g = new B.TransformNode('scoot', scene);
         addShadow(g, 1.15, 2.25);
         const isSwiggy = Math.random() > 0.5;
-        const brandMat = isSwiggy ? MAT.swiggy : MAT.zomato;
+        const brandMat = isSwiggy ? MAT.clothSwiggy : MAT.clothZomato;
         addBox(g, 0.46, 0.44, 1.52, 0, 0.48, 0, MAT.scooterBody);
         addBox(g, 0.42, 0.52, 0.24, 0, 0.84, 0.64, MAT.scooterBody);
         addCyl(g, 0.05, 0.05, 0.68, 8, 0, 1.08, 0.56, MAT.darkMetal, 0, 0, Math.PI / 2);
@@ -1145,11 +1837,12 @@
         addBox(g, 0.36, 0.12, 0.72, 0, 0.82, -0.12, MAT.blackRubber);
         addCyl(g, 0.34, 0.40, 0.52, 8, 0, 1.18, -0.02, brandMat, -0.16);
         const helm = B.MeshBuilder.CreateSphere('hlm', { diameter: 0.34, segments: 10 }, scene);
-        helm.material = MAT.darkMetal; helm.position.set(0, 1.56, 0.06); helm.parent = g;
+        helm.material = MAT.helmetPaint; helm.position.set(0, 1.56, 0.06); helm.parent = g;
         addBox(g, 0.24, 0.08, 0.12, 0, 1.56, 0.18, MAT.glass);
         [-0.2, 0.2].forEach(ax => addCyl(g, 0.10, 0.09, 0.52, 6, ax, 1.16, 0.32, brandMat, -Math.PI / 2.4));
         addBox(g, 0.56, 0.52, 0.54, 0, 1.16, -0.58, isSwiggy ? MAT.swiggyBox : MAT.zomatoBox);
 
+        addTailWarmGlow(g, 1.3, -0.82);
         const wF = makeWheel(g, 0.24, 0.14, 0, 0.24, 0.62);
         const wR = makeWheel(g, 0.24, 0.15, 0, 0.24, -0.62);
         return { mesh: g, wheels: [wF, wR], halfW: 0.54, halfL: 1.08, dmg: 18 };
@@ -1176,6 +1869,7 @@
         addBox(g, 0.46, 1.65, 0.08, 0.38, 1.8, -3.22, MAT.chrome);
         addCyl(g, 0.16, 0.16, 0.25, 8, -0.22, 0.92, -3.24, MAT.chrome, Math.PI / 2);
         addBox(g, 2.1, 0.40, 0.14, 0, 0.62, -3.28, MAT.tankerRear);
+        addTailWarmGlow(g, 2.8, -3.30);
         [-0.86, 0.86].forEach(lx => addBox(g, 0.28, 0.16, 0.08, lx, 0.92, -3.28, MAT.tailRed));
 
         const wheels = [];
@@ -1204,6 +1898,7 @@
         [-0.72, 0.72].forEach(lx => addBox(g, 0.36, 0.16, 0.08, lx, 0.90, 2.18, MAT.headlight));
         addBox(g, 1.74, 0.14, 0.08, 0, 1.08, -2.18, MAT.tailRed);
         addBox(g, 1.94, 0.26, 0.16, 0, 0.50, -2.18, MAT.darkMetal);
+        addTailWarmGlow(g, 2.6, -2.20);
 
         let lightRedMat = null, lightBlueMat = null;
         if (isBTP) {
@@ -1226,14 +1921,16 @@
         const x = LANES[laneIdx];
         g.position.set(x, 0, zPos);
 
-        // Leading orange reflective cones in front (toward player at -Z!)
+        // Leading orange reflective cones in front (toward player at -Z!) + contact shadows
         [-16, -11, -6].forEach((dz, ci) => {
           [-0.8 + ci * 0.15, 0.8 - ci * 0.15].forEach(cx => {
+            addContactPatch(g, 0.72, 0.72, cx, dz, 0.02);
             addCyl(g, 0.04, 0.44, 0.68, 8, cx, 0.34, dz, MAT.coneOrange);
             addCyl(g, 0.22, 0.30, 0.16, 8, cx, 0.42, dz, MAT.coneStripe);
           });
         });
 
+        addContactPatch(g, 3.3, 0.75, 0, 0, 0.02);
         addBox(g, 3.0, 1.18, 0.18, 0, 0.88, 0, MAT.btpBar);
         [-1.25, 1.25].forEach(lx => addCyl(g, 0.12, 0.12, 0.9, 6, lx, 0.45, 0, MAT.blackRubber));
         const beaconLMat = makeEmissiveMat('bcL_' + Math.random(), '#facc15');
@@ -1244,8 +1941,8 @@
         bR.material = beaconRMat; bR.position.set(1.3, 1.56, 0); bR.parent = g;
 
         const officer = new B.TransformNode('off', scene);
-        addCyl(officer, 0.32, 0.36, 0.85, 8, 0, 0.42, 0, MAT.bmtcBlue);
-        addCyl(officer, 0.44, 0.40, 0.65, 8, 0, 1.15, 0, MAT.bmtcWhite);
+        addCyl(officer, 0.32, 0.36, 0.85, 8, 0, 0.42, 0, MAT.clothBlue);
+        addCyl(officer, 0.44, 0.40, 0.65, 8, 0, 1.15, 0, MAT.clothWhite);
         addBox(officer, 0.42, 0.46, 0.30, 0, 1.16, 0, MAT.vestLime);
         const hd = B.MeshBuilder.CreateSphere('oh', { diameter: 0.32, segments: 8 }, scene);
         hd.material = MAT.skin; hd.position.y = 1.66; hd.parent = officer;
@@ -1253,11 +1950,14 @@
         const armGroup = new B.TransformNode('oarm', scene);
         armGroup.position.set(0.26, 1.38, 0); armGroup.parent = officer;
         addCyl(armGroup, 0.064, 0.064, 0.62, 6, 0, 0.31, 0, MAT.tailRed);
+        addContactPatch(g, 0.9, 0.9, 1.1, -0.85, 0.02);
         officer.position.set(1.1, 0, -0.85); officer.parent = g;
 
         const patrol = buildSUV(true);
         patrol.mesh.position.set(0, 0, 4.5);
         patrol.mesh.parent = g;
+        registerShadowCaster(g, true, true);
+        registerVehicleSharpMask(patrol.mesh);
 
         return {
           mesh: g, laneIdx, x, armGroup, beaconLMat, beaconRMat,
@@ -1275,16 +1975,18 @@
         dt.update(); dt.wrapU = B.Texture.WRAP_ADDRESSMODE; dt.uScale = 4;
         return dt;
       })();
-      const crossRoadMat = new B.StandardMaterial('crM', scene);
-      crossRoadMat.diffuseTexture = crossRoadTex;
-      crossRoadMat.specularColor = new B.Color3(0.06, 0.06, 0.06);
+      const crossRoadMat = new B.PBRMetallicRoughnessMaterial('crM', scene);
+      crossRoadMat.baseTexture = crossRoadTex;
+      crossRoadMat.normalTexture = NRM.crossRoad;
+      crossRoadMat.metallic = 0.0;
+      crossRoadMat.roughness = 0.86;
       const zebraMat = makeEmissiveMat('zeb', '#f8fafc');
 
       function buildIntersection(label, zPos) {
         for (let i = traffic.length - 1; i >= 0; i--) {
           const v = traffic[i];
           if (v.mesh.position.z + v.halfL > zPos - 12 && v.mesh.position.z - v.halfL < zPos + 12) {
-            v.mesh.dispose();
+            disposeShadowNode(v.mesh);
             traffic.splice(i, 1);
           }
         }
@@ -1292,7 +1994,7 @@
         g.position.set(0, 0, zPos);
 
         const cr = B.MeshBuilder.CreateGround('cr', { width: 88, height: 15.6 }, scene);
-        cr.material = crossRoadMat; cr.position.y = 0.012; cr.parent = g;
+        cr.material = crossRoadMat; cr.position.y = 0.012; cr.receiveShadows = true; cr.parent = g;
 
         [-8.6, 8.6].forEach(zz => {
           for (let x = -6.4; x <= 6.4; x += 1.6) {
@@ -1338,6 +2040,7 @@
           spawnTrafficVehicle(zQueue, t, l, 0);
         });
 
+        registerShadowCaster(g, true, true);
         spawnCrossVehicle(sig, 1, -10);
         spawnCrossVehicle(sig, -1, 12);
         return sig;
@@ -1360,7 +2063,7 @@
 
         for (const cv of sig.crossVehicles) {
           if (cv.dir === dir && Math.abs(cv.mesh.position.x - startX) < (built.halfL + cv.halfL + 6.5)) {
-            built.mesh.dispose();
+            disposeShadowNode(built.mesh);
             return;
           }
         }
@@ -1369,6 +2072,8 @@
         // In Babylon left-handed, +Z rotated by +PI/2 around Y points to +X; -PI/2 points to -X
         built.mesh.rotation.y = dir > 0 ? Math.PI / 2 : -Math.PI / 2;
         built.mesh.parent = sig.mesh;
+        registerShadowCaster(built.mesh, true, true);
+        registerVehicleSharpMask(built.mesh);
         sig.crossVehicles.push({
           ...built, type, dir, zOffset,
           speedMs: (32 + Math.random() * 18) / 3.6,
@@ -1398,11 +2103,11 @@
 
       // ---------- Pickups & Potholes ----------
       const pickupMats = {
-        kaapi: makeStdMat('pkK', '#d97706', '#ffffff', 80),
+        kaapi: makePBRMat('pkK', '#d97706', 0.85, 0.22),
         kaapiRing: makeEmissiveMat('pkKR', '#facc15'),
-        shield: makeStdMat('pkS', '#38bdf8', '#ffffff', 90),
+        shield: makePBRMat('pkS', '#38bdf8', 0.78, 0.20, 1, true, null, true),
         shieldRing: makeEmissiveMat('pkSR', '#7dd3fc'),
-        repair: makeStdMat('pkR', '#16a34a', '#555555', 50),
+        repair: makePBRMat('pkR', '#16a34a', 0.22, 0.32),
         repairCross: makeEmissiveMat('pkRC', '#ffffff'),
         hole: makeEmissiveMat('pkH', '#090d16'),
         holeRim: makeEmissiveMat('pkHR', '#57534e')
@@ -1428,6 +2133,10 @@
           rim.material = pickupMats.holeRim; rim.rotation.x = Math.PI / 2; rim.position.y = 0.024; rim.parent = g;
           const hole = B.MeshBuilder.CreateDisc('hl', { radius: 0.92, tessellation: 16 }, scene);
           hole.material = pickupMats.hole; hole.rotation.x = Math.PI / 2; hole.position.y = 0.032; hole.parent = g;
+        }
+        if (type !== 'pothole') {
+          addContactPatch(g, 1.05, 1.05, 0, 0, 0.02);
+          registerShadowCaster(g, true, false);
         }
         g.position.set(LANES[laneIdx], 0, zPos);
         return { mesh: g, type, laneIdx, collected: false };
@@ -1686,6 +2395,8 @@
         else built = buildWaterTanker();
 
         built.mesh.position.set(LANES[laneIdx], 0, zSpawn);
+        registerShadowCaster(built.mesh, true, true);
+        registerVehicleSharpMask(built.mesh);
         traffic.push({
           ...built, type, laneIdx, targetLane: laneIdx,
           pendingLane: laneIdx, signalTimer: 0,
@@ -1740,7 +2451,7 @@
           if (Math.abs(v.mesh.position.x - LANES[bLane]) < v.halfW + BTP_HALF_W + 0.5 &&
               v.mesh.position.z < zBtp + BTP_FRONT_PAD + 6 &&
               v.mesh.position.z > zBtp - BTP_REAR_PAD - 8) {
-            v.mesh.dispose();
+            disposeShadowNode(v.mesh);
             traffic.splice(i, 1);
           }
         }
@@ -1864,11 +2575,11 @@
 
       // ---------- Lifecycle ----------
       function clearWorldObjects() {
-        traffic.forEach(v => v.mesh.dispose()); traffic.length = 0;
-        btpList.forEach(b => b.mesh.dispose()); btpList.length = 0;
-        signals.forEach(s => s.mesh.dispose()); signals.length = 0;
-        pickups.forEach(p => p.mesh.dispose()); pickups.length = 0;
-        gantries.forEach(g => g.dispose()); gantries.length = 0;
+        traffic.forEach(v => disposeShadowNode(v.mesh)); traffic.length = 0;
+        btpList.forEach(b => disposeShadowNode(b.mesh)); btpList.length = 0;
+        signals.forEach(s => disposeShadowNode(s.mesh)); signals.length = 0;
+        pickups.forEach(p => disposeShadowNode(p.mesh)); pickups.length = 0;
+        gantries.forEach(g => disposeShadowNode(g)); gantries.length = 0;
         particles.forEach(p => p.mesh.dispose()); particles.length = 0;
         hornRipples.forEach(r => { r.mesh.dispose(); r.mat.dispose(); }); hornRipples.length = 0;
       }
@@ -2065,6 +2776,163 @@
         applyControlsVisibility();
       });
 
+      // ---------- 4. Volumetric Sunbeams, Depth Motion Blur (Sharp Vehicles) & Selective HDR Bloom ----------
+      const depthRenderer = scene.enableDepthRenderer(camera, false, true);
+      const depthMapTex = depthRenderer.getDepthMap();
+
+      // (A) Volumetric Sunbeam Shader: marches each pixel toward projected sun UV, adding beams where sky shows
+      B.Effect.ShadersStore['sunBeamsFragmentShader'] = `
+        precision highp float;
+        varying vec2 vUV;
+        uniform sampler2D textureSampler;
+        uniform sampler2D depthSampler;
+        uniform vec2 sunPos;
+        uniform float beamIntensity;
+        void main(void) {
+          vec4 baseCol = texture2D(textureSampler, vUV);
+          vec2 delta = (sunPos - vUV) / 28.0;
+          vec2 coord = vUV;
+          float decay = 1.0;
+          float accum = 0.0;
+          for (int i = 0; i < 28; i++) {
+            coord += delta;
+            if (coord.x >= 0.0 && coord.x <= 1.0 && coord.y >= 0.0 && coord.y <= 1.0) {
+              float d = texture2D(depthSampler, coord).r;
+              float skyOpen = smoothstep(0.975, 0.996, d);
+              accum += skyOpen * decay;
+            }
+            decay *= 0.945;
+          }
+          float sunDist = length((vUV - sunPos) * vec2(1.45, 1.0));
+          float radial = exp(-sunDist * 2.15);
+          vec3 beamCol = vec3(1.55, 0.78, 0.30) * (accum / 28.0) * radial * beamIntensity;
+          gl_FragColor = vec4(baseCol.rgb + beamCol, baseCol.a);
+        }
+      `;
+
+      const sunBeamsPP = new B.PostProcess(
+        'sunBeams', 'sunBeams',
+        ['sunPos', 'beamIntensity'],
+        ['depthSampler'],
+        1.0, camera, B.Texture.BILINEAR_SAMPLINGMODE, engine, false, null,
+        B.Constants.TEXTURETYPE_HALF_FLOAT
+      );
+      const sunScreenUV = new B.Vector2(0.65, 0.72);
+      let sunBeamStrength = 0.85;
+      sunBeamsPP.onApply = (effect) => {
+        effect.setTexture('depthSampler', depthMapTex);
+        effect.setVector2('sunPos', sunScreenUV);
+        effect.setFloat('beamIntensity', sunBeamStrength);
+      };
+
+      // (B) Depth + Last-Camera Motion Blur Shader (Vehicles & Cockpit stay 100% sharp via maskSampler!)
+      B.Effect.ShadersStore['depthMotionBlurFragmentShader'] = `
+        precision highp float;
+        varying vec2 vUV;
+        uniform sampler2D textureSampler;
+        uniform sampler2D depthSampler;
+        uniform sampler2D maskSampler;
+        uniform mat4 invViewProj;
+        uniform mat4 prevViewProj;
+        uniform vec3 camPos;
+        uniform float scrollDz;
+        uniform float blurStrength;
+        void main(void) {
+          vec4 centerCol = texture2D(textureSampler, vUV);
+          float vehMask = texture2D(maskSampler, vUV).r;
+          if (vehMask > 0.22 || blurStrength < 0.01) {
+            gl_FragColor = centerCol;
+            return;
+          }
+          float depth = texture2D(depthSampler, vUV).r;
+          vec4 ndcFar = vec4(vUV * 2.0 - 1.0, 1.0, 1.0);
+          vec4 farWorld = invViewProj * ndcFar;
+          farWorld /= farWorld.w;
+          vec3 worldPos = camPos + (farWorld.xyz - camPos) * depth;
+          // Account for virtual camera forward travel (world scrolled -Z by scrollDz)
+          vec3 prevWorldPos = worldPos + vec3(0.0, 0.0, depth > 0.99 ? 0.0 : scrollDz);
+          vec4 prevClip = prevViewProj * vec4(prevWorldPos, 1.0);
+          vec2 prevUV = (prevClip.xy / max(0.001, prevClip.w)) * 0.5 + 0.5;
+          vec2 vel = (vUV - prevUV) * blurStrength;
+          if (depth > 0.99) vel *= 0.12;
+          float speedLen = length(vel);
+          if (speedLen > 0.042) vel *= (0.042 / speedLen);
+
+          vec3 sum = centerCol.rgb;
+          float wSum = 1.0;
+          for (int i = 1; i <= 7; i++) {
+            float fi = float(i) / 7.0;
+            vec2 sUV = clamp(vUV - vel * fi, vec2(0.002), vec2(0.998));
+            float sMask = texture2D(maskSampler, sUV).r;
+            if (sMask < 0.22) {
+              float w = 1.0 - fi * 0.45;
+              sum += texture2D(textureSampler, sUV).rgb * w;
+              wSum += w;
+            }
+          }
+          gl_FragColor = vec4(sum / wSum, centerCol.a);
+        }
+      `;
+
+      const motionBlurPP = new B.PostProcess(
+        'depthMotionBlur', 'depthMotionBlur',
+        ['invViewProj', 'prevViewProj', 'camPos', 'scrollDz', 'blurStrength'],
+        ['depthSampler', 'maskSampler'],
+        1.0, camera, B.Texture.BILINEAR_SAMPLINGMODE, engine, false, null,
+        B.Constants.TEXTURETYPE_HALF_FLOAT
+      );
+      const curViewProj = B.Matrix.Identity();
+      const invViewProj = B.Matrix.Identity();
+      const prevViewProj = B.Matrix.Identity();
+      let hasPrevVP = false;
+      let frameScrollDz = 0;
+      let frameBlurStrength = 0;
+
+      motionBlurPP.onApply = (effect) => {
+        effect.setTexture('depthSampler', depthMapTex);
+        effect.setTexture('maskSampler', vehicleMaskRTT);
+        effect.setMatrix('invViewProj', invViewProj);
+        effect.setMatrix('prevViewProj', prevViewProj);
+        effect.setVector3('camPos', camera.position);
+        effect.setFloat('scrollDz', frameScrollDz);
+        effect.setFloat('blurStrength', frameBlurStrength);
+      };
+
+      // (C) Half-Float HDR Pipeline: Bloom ONLY the Brightest Parts (>1.08) + ACES Filmic Tone Mapping
+      const hdrPipeline = new B.DefaultRenderingPipeline('hdrPipe', true, scene, [camera]);
+      hdrPipeline.samples = 4;
+      hdrPipeline.bloomEnabled = true;
+      hdrPipeline.bloomThreshold = 1.08;
+      hdrPipeline.bloomWeight = 0.54;
+      hdrPipeline.bloomKernel = 56;
+      hdrPipeline.bloomScale = 0.5;
+      hdrPipeline.imageProcessingEnabled = true;
+      hdrPipeline.imageProcessing.toneMappingEnabled = true;
+      hdrPipeline.imageProcessing.toneMappingType = B.ImageProcessingConfiguration.TONEMAPPING_ACES;
+      hdrPipeline.imageProcessing.exposure = 1.12;
+      hdrPipeline.imageProcessing.contrast = 1.12;
+
+      function updateHDRCameraUniforms(scrollMeters, speedKmh) {
+        camera.getViewMatrix().multiplyToRef(camera.getProjectionMatrix(), curViewProj);
+        curViewProj.invertToRef(invViewProj);
+        if (!hasPrevVP) {
+          prevViewProj.copyFrom(curViewProj);
+          hasPrevVP = true;
+        }
+        frameScrollDz = scrollMeters;
+        frameBlurStrength = Math.min(1.0, Math.max(0.0, (speedKmh - 45) / 115)) * 0.85;
+
+        // Project 3D HDR Sun to 2D Screen UV for sunbeam raymarching
+        const sunProj = B.Vector3.Project(
+          camera.position.add(sunWorldPos),
+          B.Matrix.IdentityReadOnly,
+          curViewProj,
+          { x: 0, y: 0, width: 1, height: 1 }
+        );
+        sunScreenUV.set(sunProj.x, 1.0 - sunProj.y);
+        sunBeamStrength = (sunProj.z > 0 && sunProj.z < 1) ? 0.92 : 0.0;
+      }
+
       // ---------- Main Babylon.js Render Loop ----------
       const cYellow = B.Color3.FromHexString('#facc15');
       const cAmberOff = B.Color3.FromHexString('#78350f');
@@ -2087,12 +2955,17 @@
         if (state.mode === 'start') {
           const previewMs = 26;
           roadTex.vOffset += previewMs * dt * UV_PER_METER;
+          puddleMaskTex.vOffset += previewMs * dt * UV_PER_METER;
+          NRM.road.vOffset += previewMs * dt * UV_PER_METER;
+          NRM.sand.vOffset += previewMs * dt * UV_PER_METER;
           curbTex.vOffset += previewMs * dt * 0.172;
           scenery.forEach(s => { s.position.z -= previewMs * dt; if (s.position.z < -20) s.position.z += 252; });
           camera.position.x = Math.sin(now * 0.0008) * 1.4;
           camera.fov = (isPortrait ? 78 : 70) * Math.PI / 180;
           updateDashboard(96, 70, 100, false);
+          updateHDRCameraUniforms(previewMs * dt, 96);
           scene.render();
+          prevViewProj.copyFrom(curViewProj);
           return;
         }
         if (state.mode !== 'playing') { scene.render(); return; }
@@ -2150,6 +3023,7 @@
         const jitter = (state.shake * 0.085) + (wantsBoost ? 0.015 : 0);
         camera.position.x = state.playerX + (Math.random() - 0.5) * jitter;
         camera.position.y = 1.48 + (Math.random() - 0.5) * jitter;
+        sunNear.position.x = Math.round(state.playerX * 4) / 4 + 14;
         camera.rotation.z += (-state.playerVx * 0.020 - camera.rotation.z) * Math.min(1, dt * 12);
         const baseFov = isPortrait ? 78 : 70;
         const targetFov = (wantsBoost ? (baseFov + 13) : (input.gas ? (baseFov + 5) : baseFov)) * Math.PI / 180;
@@ -2187,10 +3061,32 @@
         elLowHpVig.style.opacity = state.hp <= 30 ? '0.85' : (state.hp <= 55 ? '0.35' : '0');
         elVisorCrack.style.opacity = state.hp <= 35 ? '0.85' : (state.hp <= 65 ? '0.40' : '0');
 
-        // Forward road, curb & scenery scroll (toward -Z)
+        // Forward road, puddles, curb & scenery scroll (toward -Z)
         roadTex.vOffset += speedMs * dt * UV_PER_METER;
+        puddleMaskTex.vOffset += speedMs * dt * UV_PER_METER;
+        NRM.road.vOffset += speedMs * dt * UV_PER_METER;
+        NRM.sand.vOffset += speedMs * dt * UV_PER_METER;
         curbTex.vOffset += speedMs * dt * 0.172;
         scenery.forEach(s => { s.position.z -= speedMs * dt; if (s.position.z < -20) s.position.z += 252; });
+
+        // Leapfrog warm streetlight point lights along the wet road
+        roadWarmLight1.position.z -= speedMs * dt;
+        if (roadWarmLight1.position.z < -8) roadWarmLight1.position.z += 54;
+        roadWarmLight2.position.z -= speedMs * dt;
+        if (roadWarmLight2.position.z < -8) roadWarmLight2.position.z += 54;
+
+        // Drift sunlit dust motes through the golden-hour air
+        for (let di = 0; di < dustMotes.length; di++) {
+          const dm = dustMotes[di];
+          dm.mesh.position.z -= speedMs * dt * 0.82;
+          dm.mesh.position.x += (dm.driftX + Math.sin(now * 0.0012 + dm.phase) * 0.18) * dt;
+          dm.mesh.position.y += (dm.driftY + Math.cos(now * 0.0015 + dm.phase) * 0.12) * dt;
+          if (dm.mesh.position.z < 1.5) {
+            dm.mesh.position.z += 58;
+            dm.mesh.position.x = state.playerX + (Math.random() - 0.5) * 16;
+            dm.mesh.position.y = 0.7 + Math.random() * 4.8;
+          }
+        }
 
         // Zones
         if (state.nextZoneIdx < ZONES.length && state.distM >= ZONES[state.nextZoneIdx].dist) {
@@ -2205,7 +3101,7 @@
         }
         for (let i = gantries.length - 1; i >= 0; i--) {
           gantries[i].position.z -= speedMs * dt;
-          if (gantries[i].position.z < -14) { gantries[i].dispose(); gantries.splice(i, 1); }
+          if (gantries[i].position.z < -14) { disposeShadowNode(gantries[i]); gantries.splice(i, 1); }
         }
 
         // BTP Checkpoints
@@ -2238,7 +3134,7 @@
             applyDamage(10, '👮 BTP Barricade Hit! +1 MIN', b.x, 1.0, Math.max(1.0, z), false);
             if (state.mode !== 'playing') { scene.render(); return; }
           }
-          if (z < -20) { b.mesh.dispose(); btpList.splice(i, 1); }
+          if (z < -20) { disposeShadowNode(b.mesh); btpList.splice(i, 1); }
         }
         if (btpWarnMsg) {
           elBtpWarn.textContent = btpWarnMsg;
@@ -2324,7 +3220,7 @@
               }
             }
             if (Math.abs(cv.mesh.position.x) > 46) {
-              cv.mesh.dispose();
+              disposeShadowNode(cv.mesh);
               sig.crossVehicles.splice(ci, 1);
             }
           }
@@ -2339,7 +3235,7 @@
               showToast('🚦 JUMPED RED LIGHT! DAREDEVIL +300!', 'good');
             }
           }
-          if (sz < -38) { sig.mesh.dispose(); signals.splice(i, 1); }
+          if (sz < -38) { disposeShadowNode(sig.mesh); signals.splice(i, 1); }
         }
         if (sigWarnMsg) {
           elSigWarn.textContent = sigWarnMsg;
@@ -2537,9 +3433,17 @@
           const nx = v.mesh.position.x;
           const nz = v.mesh.position.z;
 
-          if (doFx && nz > 4 && nz < 55) {
+          if (doFx && nz > 3 && nz < 52 && v.speedKmh > 18) {
             if (v.type === 'bus') spawnParticle(nx - 0.95, 0.55, nz - 4.15, (Math.random() - 0.5) * 0.5, 1.3, -2.5, MAT.smoke, 1.2, 0.55);
             if (v.type === 'tanker') spawnParticle(nx - 0.22, 0.82, nz - 3.4, (Math.random() - 0.5) * 0.9, -0.4, -3.0, MAT.waterDrop, 0.7, 0.45);
+            // Throw water streaks with gravity + fine mist off rear tires!
+            const sidePick = Math.random() > 0.5 ? 1 : -1;
+            const wx = nx + sidePick * (v.halfW * 0.78);
+            const wz = nz - v.halfL * 0.85;
+            spawnParticle(wx, 0.22, wz, sidePick * (0.45 + Math.random() * 0.85), 1.9 + Math.random() * 1.4, -5.5, MAT.streakWater, 1.0, 0.44, 'streak', 14.5);
+            if (Math.random() < 0.65) {
+              spawnParticle(wx, 0.34, wz - 0.5, (Math.random() - 0.5) * 0.9, 0.7 + Math.random() * 0.6, -2.8, MAT.mistMat, 1.45, 0.52, 'mist', 0);
+            }
           }
 
           const spin = (Math.max(0, v.speedKmh) / 3.6) * dt * 3.0;
@@ -2571,17 +3475,24 @@
             showToast(`🔥 CLOSE CALL x${state.combo}! +${bonus}`, 'good');
           }
 
-          if (nz < -22) { v.mesh.dispose(); traffic.splice(i, 1); }
+          if (nz < -22) { disposeShadowNode(v.mesh); traffic.splice(i, 1); }
         }
 
         for (let i = particles.length - 1; i >= 0; i--) {
           const p = particles[i];
           p.life -= dt;
-          if (p.life <= 0) { p.mesh.dispose(); particles.splice(i, 1); continue; }
+          if (p.life <= 0 || p.mesh.position.y < -0.05) { p.mesh.dispose(); particles.splice(i, 1); continue; }
+          if (p.gravity) p.vy -= p.gravity * dt;
           p.mesh.position.x += p.vx * dt;
           p.mesh.position.y += p.vy * dt;
           p.mesh.position.z += (p.vz - speedMs * 0.55) * dt;
-          p.mesh.scaling.setAll(p.baseScale * (1.2 - p.life / p.maxLife + 0.45));
+          if (p.kind === 'streak') {
+            p.mesh.rotation.x = Math.atan2(-p.vy, Math.max(2.0, speedMs * 0.55 - p.vz));
+          } else if (p.kind === 'mist') {
+            p.mesh.scaling.setAll(p.baseScale * (1.85 - p.life / p.maxLife));
+          } else {
+            p.mesh.scaling.setAll(p.baseScale * (1.2 - p.life / p.maxLife + 0.45));
+          }
         }
         for (let i = hornRipples.length - 1; i >= 0; i--) {
           const r = hornRipples[i];
@@ -2628,9 +3539,9 @@
               applyDamage(15, '🕳️ Bengaluru Pothole!', p.mesh.position.x, 0.25, 1.6, true);
               if (state.mode !== 'playing') { scene.render(); return; }
             }
-            p.mesh.dispose(); pickups.splice(i, 1); continue;
+            disposeShadowNode(p.mesh); pickups.splice(i, 1); continue;
           }
-          if (z < -14) { p.mesh.dispose(); pickups.splice(i, 1); }
+          if (z < -14) { disposeShadowNode(p.mesh); pickups.splice(i, 1); }
         }
 
         AudioSys.setEngine(state.speedKmh, wantsBoost, true);
@@ -2664,7 +3575,9 @@
         if (state.distM >= TOTAL_DIST_M) endGame(gMins <= GAME_MINS_TOTAL ? 'won' : 'late');
         else if (gMins >= GAME_MINS_TOTAL) endGame('late');
 
+        updateHDRCameraUniforms(speedMs * dt, state.speedKmh);
         scene.render();
+        prevViewProj.copyFrom(curViewProj);
       });
 
       if (__pendingAutoStart) {
